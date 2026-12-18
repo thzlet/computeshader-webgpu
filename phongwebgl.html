@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>Phong (WebGL)</title>
+<style>
+  body{font-family:Arial,sans-serif;margin:0;background:#1e1e2a;color:#eee;display:flex;gap:20px;padding:16px;flex-wrap:wrap}
+  canvas{background:#101018;border-radius:8px}
+  .painel{min-width:280px}
+  label{display:block;margin-top:10px;font-size:14px}
+  input[type=range]{width:260px}
+  output{color:#ffd23f}
+</style>
+</head>
+<body>
+<canvas id="c" width="520" height="520"></canvas>
+<div class="painel">
+  <h2>Modelo de Phong</h2>
+  <p>I = Ka·La + Kd·Ld·max(N·L,0) + Ke·Le·max(R·V,0)<sup>shininess</sup></p>
+  <label>Shininess: <output id="oS">32</output><input id="shin" type="range" min="1" max="200" value="32"></label>
+  <label>Ka (ambiente): <output id="oA">0.15</output><input id="ka" type="range" min="0" max="1" step="0.01" value="0.15"></label>
+  <label>Kd (difusa): <output id="oD">0.8</output><input id="kd" type="range" min="0" max="1" step="0.01" value="0.8"></label>
+  <label>Ke (especular): <output id="oE">0.9</output><input id="ke" type="range" min="0" max="1" step="0.01" value="0.9"></label>
+  <label>Ângulo da luz: <output id="oL">40</output>°<input id="ang" type="range" min="0" max="360" value="40"></label>
+  <label><input id="anim" type="checkbox" checked> Girar a luz</label>
+  <label><input id="flat" type="checkbox"> Sombreamento por face</label>
+</div>
+<script>
+const vs = `
+attribute vec3 aPos; attribute vec3 aNormal;
+uniform mat4 uProj, uView;
+varying vec3 vPos, vNormal;
+void main(){
+  vec4 p = uView * vec4(aPos,1.0);
+  vPos = p.xyz;
+  vNormal = mat3(uView) * aNormal;
+  gl_Position = uProj * p;
+}`;
+
+const fs = `
+#extension GL_OES_standard_derivatives : enable
+precision mediump float;
+varying vec3 vPos, vNormal;
+uniform vec3 uLightPos;
+uniform vec3 La, Ld, Le, Ka, Kd, Ke;
+uniform float uShin;
+uniform bool uFlat;
+void main(){
+  vec3 N = uFlat ? normalize(cross(dFdx(vPos), dFdy(vPos))) : normalize(vNormal);
+  vec3 L = normalize(uLightPos - vPos);
+  vec3 V = normalize(-vPos);
+  vec3 R = reflect(-L, N);
+  float diff = max(dot(N,L), 0.0);
+  float spec = diff > 0.0 ? pow(max(dot(R,V), 0.0), uShin) : 0.0;
+  vec3 color = La*Ka + Ld*Kd*diff + Le*Ke*spec;
+  gl_FragColor = vec4(color, 1.0);
+}`;
+
+const canvas = document.getElementById('c');
+const gl = canvas.getContext('webgl');
+gl.getExtension('OES_standard_derivatives');
+function shader(type, src){
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if(!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(s));
+  return s;
+}
+const prog = gl.createProgram();
+gl.attachShader(prog, shader(gl.VERTEX_SHADER, vs));
+gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, fs));
+gl.linkProgram(prog); gl.useProgram(prog);
+
+const pos = [], idx = [], B = 48, S = 64;
+for(let i=0;i<=B;i++){
+  const th = i*Math.PI/B;
+  for(let j=0;j<=S;j++){
+    const ph = j*2*Math.PI/S;
+    pos.push(Math.sin(th)*Math.cos(ph), Math.cos(th), Math.sin(th)*Math.sin(ph));
+  }
+}
+for(let i=0;i<B;i++) for(let j=0;j<S;j++){
+  const a=i*(S+1)+j, b=a+S+1;
+  idx.push(a,b,a+1, b,b+1,a+1);
+}
+function buf(target, data){
+  const b = gl.createBuffer(); gl.bindBuffer(target,b); gl.bufferData(target,data,gl.STATIC_DRAW); return b;
+}
+buf(gl.ARRAY_BUFFER, new Float32Array(pos));
+const aPos = gl.getAttribLocation(prog,'aPos');
+gl.enableVertexAttribArray(aPos); gl.vertexAttribPointer(aPos,3,gl.FLOAT,false,0,0);
+
+const nb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, nb); gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(pos),gl.STATIC_DRAW);
+const aN = gl.getAttribLocation(prog,'aNormal');
+gl.enableVertexAttribArray(aN); gl.vertexAttribPointer(aN,3,gl.FLOAT,false,0,0);
+buf(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx));
+
+function perspective(fov,asp,n,f){
+  const t=1/Math.tan(fov/2);
+  return new Float32Array([t/asp,0,0,0, 0,t,0,0, 0,0,(f+n)/(n-f),-1, 0,0,2*f*n/(n-f),0]);
+}
+const view = new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,-3.2,1]);
+const U = n => gl.getUniformLocation(prog,n);
+gl.uniformMatrix4fv(U('uProj'),false,perspective(Math.PI/4,1,0.1,20));
+gl.uniformMatrix4fv(U('uView'),false,view);
+gl.uniform3f(U('La'),1,1,1);
+gl.uniform3f(U('Ld'),1,1,1);
+gl.uniform3f(U('Le'),1,1,1);
+gl.uniform3f(U('Ka'),0.3,0.5,1.0);   
+gl.uniform3f(U('Kd'),0.2,0.45,1.0);  
+gl.uniform3f(U('Ke'),1,1,1);
+gl.enable(gl.DEPTH_TEST);
+
+const $ = id => document.getElementById(id);
+let ang = 40;
+function frame(){
+  const shin=+$('shin').value, ka=+$('ka').value, kd=+$('kd').value, ke=+$('ke').value;
+  if($('anim').checked){ ang=(ang+0.6)%360; $('ang').value=ang; } else ang=+$('ang').value;
+  $('oS').textContent=shin; $('oA').textContent=ka; $('oD').textContent=kd; $('oE').textContent=ke; $('oL').textContent=Math.round(ang);
+  const a = ang*Math.PI/180;
+  gl.uniform3f(U('uLightPos'), 3*Math.cos(a), 2, 3*Math.sin(a)-0.2);
+  gl.uniform1f(U('uShin'), shin);
+  gl.uniform3f(U('La'), ka,ka,ka);
+  gl.uniform3f(U('Ld'), kd,kd,kd);
+  gl.uniform3f(U('Le'), ke,ke,ke);
+  gl.uniform1i(U('uFlat'), $('flat').checked ? 1 : 0);
+  gl.viewport(0,0,canvas.width,canvas.height);
+  gl.clearColor(0.06,0.06,0.09,1); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  gl.drawElements(gl.TRIANGLES, idx.length, gl.UNSIGNED_SHORT, 0);
+  requestAnimationFrame(frame);
+}
+frame();
+</script>
+</body>
+</html>
